@@ -1,0 +1,2441 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Telegram Mini Bot</title>
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://adsovio.com/cdn/ads.js?app_uid=4029"></script>
+    <script src='//libtl.com/sdk.js' data-zone='10132532' data-sdk='show_10132532'></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+        // Import Firebase modules
+        import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
+        import { getDatabase, ref, set, get, onValue, push, update, remove, onChildChanged } from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js';
+        
+        // Firebase configuration
+        const firebaseConfig = {
+            apiKey: "AIzaSyAPwrtOjhToxL63RiORhfY5-0GjjNGO8EQ",
+            authDomain: "telegram-mini-9fa2b.firebaseapp.com",
+            databaseURL: "https://telegram-mini-9fa2b-default-rtdb.firebaseio.com",
+            projectId: "telegram-mini-9fa2b",
+            storageBucket: "telegram-mini-9fa2b.firebasestorage.app",
+            messagingSenderId: "14979270497",
+            appId: "1:14979270497:web:095b11e91dc3247ad4e720",
+            measurementId: "G-V0WS3L9J69"
+        };
+        
+        // Initialize Firebase
+        const app = initializeApp(firebaseConfig);
+        const database = getDatabase(app);
+        
+        // Make Firebase available globally
+        window.firebaseDb = database;
+        window.firebaseReady = true;
+        
+        // Firebase Helper Functions
+        window.saveUserDataToFirebase = async function(userId, userData) {
+            try {
+                const userRef = ref(database, `users/${userId}`);
+                await set(userRef, {
+                    ...userData,
+                    lastUpdated: new Date().toISOString()
+                });
+                return true;
+            } catch (error) {
+                console.error('Firebase save error:', error);
+                localStorage.setItem(`bot_data_${userId}`, JSON.stringify(userData));
+                return false;
+            }
+        };
+        
+        window.loadUserDataFromFirebase = async function(userId) {
+            try {
+                const userRef = ref(database, `users/${userId}`);
+                const snapshot = await get(userRef);
+                if (snapshot.exists()) {
+                    return snapshot.val();
+                }
+                return null;
+            } catch (error) {
+                console.error('Firebase load error:', error);
+                const savedData = localStorage.getItem(`bot_data_${userId}`);
+                return savedData ? JSON.parse(savedData) : null;
+            }
+        };
+        
+        window.earnRewardToFirebase = async function(userId, amount, description) {
+            try {
+                const userRef = ref(database, `users/${userId}`);
+                const snapshot = await get(userRef);
+                let userData = snapshot.exists() ? snapshot.val() : {
+                    totalEarnings: 0,
+                    referrals: 0,
+                    referralEarnings: 0,
+                    history: [],
+                    completedTasks: 0,
+                    totalAds: 0,
+                    totalWithdrawn: 0
+                };
+                
+                userData.totalEarnings = (userData.totalEarnings || 0) + amount;
+                if (!userData.history) userData.history = [];
+                
+                userData.history.unshift({
+                    date: new Date().toLocaleString(),
+                    amount: `+${amount} coins`,
+                    description: description || 'Earned',
+                    type: 'earning'
+                });
+                
+                if (userData.history.length > 50) {
+                    userData.history = userData.history.slice(0, 50);
+                }
+                
+                if (window.userData) {
+                    if (!userData.username && window.userData.username) {
+                        userData.username = window.userData.username;
+                    }
+                    if (!userData.name && window.userData.first_name) {
+                        userData.name = (window.userData.first_name || '') + (window.userData.last_name ? ' ' + window.userData.last_name : '');
+                        userData.firstName = window.userData.first_name;
+                        userData.lastName = window.userData.last_name;
+                    }
+                    userData.telegramId = userId;
+                }
+                
+                userData.lastUpdated = new Date().toISOString();
+                await set(userRef, userData);
+                return true;
+            } catch (error) {
+                console.error('Firebase earn reward error:', error);
+                return false;
+            }
+        };
+        
+        window.handleReferralToFirebase = async function(referrerId, newUserId) {
+            try {
+                const referrerRef = ref(database, `users/${referrerId}`);
+                const snapshot = await get(referrerRef);
+                let referrerData = snapshot.exists() ? snapshot.val() : {
+                    totalEarnings: 0,
+                    referrals: 0,
+                    referralEarnings: 0,
+                    history: [],
+                    referralList: []
+                };
+                
+                // Ensure referralList exists
+                if (!referrerData.referralList) {
+                    referrerData.referralList = [];
+                }
+                
+                // Check if this user was already referred
+                const newUserIdStr = newUserId.toString();
+                if (!referrerData.referralList.includes(newUserIdStr)) {
+                    // Update referral stats
+                    referrerData.referrals = (referrerData.referrals || 0) + 1;
+                    referrerData.referralEarnings = (referrerData.referralEarnings || 0) + 200;
+                    referrerData.referralList.push(newUserIdStr);
+                    
+                    // Update total earnings
+                    referrerData.totalEarnings = (referrerData.totalEarnings || 0) + 200;
+                    
+                    // Add to history
+                    if (!referrerData.history) referrerData.history = [];
+                    referrerData.history.unshift({
+                        date: new Date().toLocaleString(),
+                        amount: '+200 coins',
+                        description: `Referral Bonus - User ${newUserIdStr.substring(0, 6)}...`,
+                        type: 'earning'
+                    });
+                    
+                    referrerData.lastUpdated = new Date().toISOString();
+                    
+                    // Save to Firebase
+                    await set(referrerRef, referrerData);
+                    console.log(`✅ Referral count updated in Firebase for user ${referrerId}. New count: ${referrerData.referrals}`);
+                    
+                    // Also update localStorage as backup
+                    localStorage.setItem(`bot_data_${referrerId}`, JSON.stringify(referrerData));
+                }
+                return true;
+            } catch (error) {
+                console.error('Firebase referral error:', error);
+                return false;
+            }
+        };
+        
+        window.getAllUsersFromFirebase = async function() {
+            try {
+                const usersRef = ref(database, 'users');
+                const snapshot = await get(usersRef);
+                if (snapshot.exists()) {
+                    const users = [];
+                    snapshot.forEach((childSnapshot) => {
+                        users.push({
+                            id: childSnapshot.key,
+                            ...childSnapshot.val()
+                        });
+                    });
+                    return users;
+                }
+                return [];
+            } catch (error) {
+                console.error('Firebase get all users error:', error);
+                return [];
+            }
+        };
+        
+        console.log('Firebase initialized successfully');
+    </script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        dark: {
+                            DEFAULT: '#0f172a',
+                            card: '#1e293b',
+                            border: '#334155',
+                            text: '#e2e8f0',
+                            muted: '#94a3b8',
+                            accent: '#6366f1',
+                        }
+                    },
+                    animation: {
+                        'fade-in': 'fadeIn 0.3s ease-in-out',
+                        'slide-up': 'slideUp 0.3s ease-out',
+                        'pulse-slow': 'pulse 3s infinite',
+                    },
+                    keyframes: {
+                        fadeIn: {
+                            '0%': { opacity: '0' },
+                            '100%': { opacity: '1' },
+                        },
+                        slideUp: {
+                            '0%': { transform: 'translateY(10px)', opacity: '0' },
+                            '100%': { transform: 'translateY(0)', opacity: '1' },
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #0f172a;
+            color: #e2e8f0;
+        }
+        
+        .glass-effect {
+            background: rgba(30, 41, 59, 0.7);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(51, 65, 85, 0.5);
+        }
+        
+        .neumorphic {
+            box-shadow: 8px 8px 16px #0a0f1a, -8px -8px 16px #141e2e;
+        }
+        
+        .page-transition {
+            transition: all 0.3s ease-in-out;
+        }
+        
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+        }
+        
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #1e293b;
+        }
+        
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #475569;
+            border-radius: 3px;
+        }
+        
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: #64748b;
+        }
+        
+        .countdown-timer {
+            font-variant-numeric: tabular-nums;
+        }
+        
+        .tab-active {
+            border-bottom: 2px solid #6366f1;
+        }
+    </style>
+<link rel="me" href="https://www.blogger.com/profile/15573914263344929834" />
+<meta name='google-adsense-platform-account' content='ca-host-pub-1556223355139109'/>
+<meta name='google-adsense-platform-domain' content='blogspot.com'/>
+</head>
+<body class="bg-dark text-dark-text min-h-screen flex flex-col">
+    <div class="container mx-auto max-w-md flex-1 flex flex-col">
+        <!-- Header -->
+        <header class="bg-dark-card p-4 border-b border-dark-border">
+            <div class="flex items-center justify-between">
+                <h1 class="text-xl font-bold flex items-center gap-2">
+                    <span>🤖</span> Mini Bot
+                </h1>
+                <div class="text-sm text-dark-muted" id="userInfo">
+                    Loading...
+                </div>
+            </div>
+        </header>
+
+        <!-- Content -->
+        <main class="flex-1 overflow-y-auto custom-scrollbar p-4">
+            <!-- Home Page -->
+            <div class="page page-transition" id="homePage">
+                <!-- Banner -->
+                <div class="bg-gradient-to-r from-indigo-500 to-purple-600 rounded-xl p-6 mb-6 text-white">
+                    <h2 class="text-2xl font-bold mb-2">Welcome to Mini Bot!</h2>
+                    <p id="welcomeText">Start earning rewards today</p>
+                </div>
+                
+                <!-- Profile Card -->
+                <div class="glass-effect rounded-xl p-4 mb-6 neumorphic">
+                    <div class="flex items-center gap-4">
+                        <img src="" alt="Avatar" class="w-16 h-16 rounded-full border-2 border-indigo-500" id="profileAvatar">
+                        <div>
+                            <h3 class="font-semibold text-lg" id="profileName">Loading...</h3>
+                            <p class="text-dark-muted text-sm" id="profileUsername">@username</p>
+                            <p class="text-dark-muted text-xs">ID: <span id="profileTelegramId">-</span></p>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Stats Grid -->
+                <div class="grid grid-cols-2 gap-4 mb-6">
+                    <div class="glass-effect rounded-xl p-4 neumorphic text-center">
+                        <h3 class="text-2xl font-bold text-indigo-400" id="totalEarnings">0</h3>
+                        <p class="text-dark-muted text-sm">Total Earned</p>
+                    </div>
+                    <div class="glass-effect rounded-xl p-4 neumorphic text-center">
+                        <h3 class="text-2xl font-bold text-green-400" id="completedTasks">0</h3>
+                        <p class="text-dark-muted text-sm">Completed Tasks</p>
+                    </div>
+                    <div class="glass-effect rounded-xl p-4 neumorphic text-center">
+                        <h3 class="text-2xl font-bold text-purple-400" id="totalReferrals">0</h3>
+                        <p class="text-dark-muted text-sm">Total Refers</p>
+                    </div>
+                    <div class="glass-effect rounded-xl p-4 neumorphic text-center">
+                        <h3 class="text-2xl font-bold text-yellow-400" id="totalAds">0</h3>
+                        <p class="text-dark-muted text-sm">Total Ads</p>
+                    </div>
+                </div>
+                
+                <!-- Quick Actions -->
+                <div class="space-y-4">
+                    <button onclick="showPage('earn')" class="w-full bg-gradient-to-r from-indigo-500 to-purple-600 text-white py-3 px-4 rounded-xl font-medium hover:opacity-90 transition-opacity">
+                        💰 Earn Now
+                    </button>
+                    <button onclick="showPage('referral')" class="w-full bg-gradient-to-r from-green-500 to-teal-600 text-white py-3 px-4 rounded-xl font-medium hover:opacity-90 transition-opacity">
+                        👥 Referral Program
+                    </button>
+                </div>
+            </div>
+
+            <!-- Earn Page -->
+            <div class="page page-transition hidden" id="earnPage">
+                <h2 class="text-xl font-bold mb-4">💰 Earn Rewards</h2>
+                
+                <!-- Daily Reset Timer -->
+                <div class="glass-effect rounded-xl p-4 mb-6 neumorphic">
+                    <div class="flex justify-between items-center">
+                        <div>
+                            <h3 class="font-semibold">Daily Reset</h3>
+                            <p class="text-dark-muted text-sm">Tasks reset in</p>
+                        </div>
+                        <div class="text-2xl font-mono countdown-timer" id="dailyResetTimer">00:00:00</div>
+                    </div>
+                </div>
+                
+                <!-- Tasks will be loaded dynamically here -->
+                <div id="tasksContainer" class="space-y-4">
+                    <div class="glass-effect rounded-xl p-4 neumorphic text-center">
+                        <p class="text-dark-muted">Loading tasks...</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Referrals Page -->
+            <div class="page page-transition hidden" id="referralPage">
+                <h2 class="text-xl font-bold mb-4">👥 Referral Program</h2>
+                
+                <!-- Referral Stats -->
+                <div class="grid grid-cols-2 gap-4 mb-6">
+                    <div class="glass-effect rounded-xl p-4 neumorphic text-center">
+                        <h3 class="text-2xl font-bold text-purple-400" id="referralCount">0</h3>
+                        <p class="text-dark-muted text-sm">Total Referred</p>
+                    </div>
+                    <div class="glass-effect rounded-xl p-4 neumorphic text-center">
+                        <h3 class="text-2xl font-bold text-green-400" id="referralEarnings">0</h3>
+                        <p class="text-dark-muted text-sm">Commission Earned</p>
+                    </div>
+                </div>
+                
+                <!-- Referral Code -->
+                <div class="glass-effect rounded-xl p-4 mb-6 neumorphic">
+                    <h3 class="font-semibold mb-2">Your Referral Code</h3>
+                    <div class="bg-dark rounded-lg p-3 text-center font-mono text-lg mb-3" id="referralCode">LOADING...</div>
+                    <button onclick="copyReferralCode()" class="w-full bg-indigo-600 text-white py-2 px-4 rounded-lg font-medium hover:bg-indigo-700 transition-colors">
+                        📋 Copy Code
+                    </button>
+                </div>
+                
+                <!-- Referral Link -->
+                <div class="glass-effect rounded-xl p-4 neumorphic">
+                    <h3 class="font-semibold mb-2">Share Your Link</h3>
+                    <input type="text" id="referralLink" readonly class="w-full bg-dark rounded-lg p-3 mb-3 text-sm">
+                    <div class="grid grid-cols-2 gap-3">
+                        <button onclick="copyReferralLink()" class="bg-indigo-600 text-white py-2 px-4 rounded-lg font-medium hover:bg-indigo-700 transition-colors">
+                            📋 Copy Link
+                        </button>
+                        <button onclick="shareReferralLink()" class="bg-green-600 text-white py-2 px-4 rounded-lg font-medium hover:bg-green-700 transition-colors">
+                            📤 Share
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- History Page -->
+            <div class="page page-transition hidden" id="historyPage">
+                <h2 class="text-xl font-bold mb-4">📜 Transaction History</h2>
+                
+                <!-- Summary Stats -->
+                <div class="grid grid-cols-2 gap-4 mb-6">
+                    <div class="glass-effect rounded-xl p-4 neumorphic text-center">
+                        <h3 class="text-2xl font-bold text-green-400" id="historyTotalEarned">0</h3>
+                        <p class="text-dark-muted text-sm">Total Earned</p>
+                    </div>
+                    <div class="glass-effect rounded-xl p-4 neumorphic text-center">
+                        <h3 class="text-2xl font-bold text-red-400" id="historyTotalWithdrawn">0</h3>
+                        <p class="text-dark-muted text-sm">Total Withdrawn</p>
+                    </div>
+                </div>
+                
+                <!-- Tabs -->
+                <div class="flex mb-4 border-b border-dark-border">
+                    <button onclick="showHistoryTab('all')" class="history-tab py-2 px-4 font-medium tab-active" data-tab="all">
+                        All
+                    </button>
+                    <button onclick="showHistoryTab('earnings')" class="history-tab py-2 px-4 font-medium" data-tab="earnings">
+                        Earnings
+                    </button>
+                    <button onclick="showHistoryTab('withdrawals')" class="history-tab py-2 px-4 font-medium" data-tab="withdrawals">
+                        Withdrawals
+                    </button>
+                </div>
+                
+                <!-- Transactions List -->
+                <div id="historyList" class="space-y-3">
+                    <div class="glass-effect rounded-xl p-4 neumorphic text-center">
+                        <p class="text-dark-muted">No transactions yet. Start earning to see your history!</p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Profile Page -->
+            <div class="page page-transition hidden" id="profilePage">
+                <h2 class="text-xl font-bold mb-4">👤 Profile</h2>
+                
+                <!-- Profile Info -->
+                <div class="glass-effect rounded-xl p-4 mb-6 neumorphic">
+                    <div class="flex items-center gap-4 mb-4">
+                        <img src="" alt="Avatar" class="w-20 h-20 rounded-full border-2 border-indigo-500" id="profilePageAvatar">
+                        <div>
+                            <h3 class="font-semibold text-lg" id="profilePageName">Loading...</h3>
+                            <p class="text-dark-muted text-sm" id="profilePageUsername">@username</p>
+                            <p class="text-dark-muted text-xs">ID: <span id="profilePageTelegramId">-</span></p>
+                        </div>
+                    </div>
+                    
+                    <div class="space-y-3">
+                        <div class="flex justify-between">
+                            <span class="text-dark-muted">Join Date</span>
+                            <span id="joinDate">-</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-dark-muted">Total Earned</span>
+                            <span id="profileTotalEarned">0 coins</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span class="text-dark-muted">Total Withdrawn</span>
+                            <span id="profileTotalWithdrawn">0 coins</span>
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Wallet Button -->
+                <button onclick="showWallet()" class="w-full bg-gradient-to-r from-indigo-500 to-purple-600 text-white py-3 px-4 rounded-xl font-medium hover:opacity-90 transition-opacity mb-6">
+                    💳 My Wallet
+                </button>
+                
+                <!-- Links -->
+                <div class="space-y-3">
+                    <a href="#" onclick="showTutorial()" class="glass-effect rounded-xl p-4 neumorphic flex justify-between items-center hover:bg-dark-card/80 transition-colors">
+                        <span>📚 Tutorial</span>
+                        <span>→</span>
+                    </a>
+                    <a href="#" onclick="showSupport()" class="glass-effect rounded-xl p-4 neumorphic flex justify-between items-center hover:bg-dark-card/80 transition-colors">
+                        <span>💬 Support</span>
+                        <span>→</span>
+                    </a>
+                    <a href="#" onclick="openTelegram()" class="glass-effect rounded-xl p-4 neumorphic flex justify-between items-center hover:bg-dark-card/80 transition-colors">
+                        <span>✈️ Telegram Channel</span>
+                        <span>→</span>
+                    </a>
+                </div>
+                
+                <!-- Settings -->
+                <div class="mt-6">
+                    <button onclick="resetData()" class="w-full bg-red-600/20 text-red-400 py-3 px-4 rounded-xl font-medium hover:bg-red-600/30 transition-colors">
+                        Reset Data
+                    </button>
+                </div>
+            </div>
+
+            <!-- Wallet Page -->
+            <div class="page page-transition hidden" id="walletPage">
+                <div class="flex items-center justify-between mb-4">
+                    <button onclick="showPage('profile')" class="text-dark-muted hover:text-white flex items-center gap-2">
+                        <span>←</span>
+                        <span>Back to Profile</span>
+                    </button>
+                </div>
+                
+                <h2 class="text-xl font-bold mb-4">💳 My Wallet</h2>
+                
+                <!-- Available Balance -->
+                <div class="glass-effect rounded-xl p-6 mb-6 neumorphic bg-gradient-to-r from-indigo-500/20 to-purple-600/20 border border-indigo-500/30">
+                    <div class="text-center">
+                        <p class="text-dark-muted text-sm mb-2">Available Balance</p>
+                        <h3 class="text-4xl font-bold text-white mb-1" id="walletBalance">0</h3>
+                        <p class="text-dark-muted text-sm">coins</p>
+                    </div>
+                </div>
+                
+                <!-- Withdrawal Form -->
+                <div class="glass-effect rounded-xl p-6 neumorphic mb-6">
+                    <h3 class="text-lg font-semibold mb-4">💸 Withdraw Earnings</h3>
+                    
+                    <!-- Payment Method Selection -->
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium mb-2 text-white">Payment Method <span class="text-red-400">*</span></label>
+                        <select id="withdrawalPaymentMethod" required class="w-full bg-dark-card border border-dark-border rounded-lg px-4 py-3 text-white focus:outline-none focus:border-indigo-500 transition-colors">
+                            <option value="">Select Payment Method</option>
+                            <!-- Payment methods will be loaded here -->
+                        </select>
+                    </div>
+                    
+                    <!-- Payment Number/Account -->
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium mb-2 text-white">Payment Number/Account <span class="text-red-400">*</span></label>
+                        <input type="text" id="withdrawalPaymentNumber" required placeholder="Enter your payment number or account details" class="w-full bg-dark-card border border-dark-border rounded-lg px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500 transition-colors">
+                    </div>
+                    
+                    <!-- Amount Input -->
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium mb-2 text-white">Amount (coins) <span class="text-red-400">*</span></label>
+                        <input type="number" id="withdrawalAmount" required min="1" placeholder="Enter amount" class="w-full bg-dark-card border border-dark-border rounded-lg px-4 py-3 text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500 transition-colors">
+                        <p class="text-xs text-dark-muted mt-1" id="minAmountHint">Minimum: <span id="minWithdrawalAmount">100</span> coins</p>
+                    </div>
+                    
+                    <!-- Withdraw Button -->
+                    <button onclick="processWithdrawal()" class="w-full bg-gradient-to-r from-indigo-500 to-purple-600 text-white py-3 px-4 rounded-xl font-medium hover:opacity-90 transition-opacity">
+                        💸 Withdraw Now
+                    </button>
+                    
+                    <p class="text-xs text-dark-muted mt-4 text-center">
+                        ⚠️ Withdrawal requests are processed within 24-48 hours
+                    </p>
+                </div>
+                
+                <!-- Withdrawal History -->
+                <div class="glass-effect rounded-xl p-6 neumorphic">
+                    <h3 class="text-lg font-semibold mb-4">📜 Recent Withdrawals</h3>
+                    <div id="walletWithdrawalHistory">
+                        <p class="text-dark-muted text-center text-sm">No withdrawal history yet.</p>
+                    </div>
+                </div>
+            </div>
+        </main>
+
+        <!-- Bottom Navigation -->
+        <nav class="bg-dark-card border-t border-dark-border p-2">
+            <div class="flex justify-around">
+                <button onclick="showPage('home')" class="nav-btn flex flex-col items-center py-2 px-3 rounded-lg text-dark-muted hover:text-white transition-colors" data-page="home">
+                    <span class="text-xl mb-1">🏠</span>
+                    <span class="text-xs">Home</span>
+                </button>
+                <button onclick="showPage('earn')" class="nav-btn flex flex-col items-center py-2 px-3 rounded-lg text-dark-muted hover:text-white transition-colors" data-page="earn">
+                    <span class="text-xl mb-1">💰</span>
+                    <span class="text-xs">Earn</span>
+                </button>
+                <button onclick="showPage('referral')" class="nav-btn flex flex-col items-center py-2 px-3 rounded-lg text-dark-muted hover:text-white transition-colors" data-page="referral">
+                    <span class="text-xl mb-1">👥</span>
+                    <span class="text-xs">Referral</span>
+                </button>
+                <button onclick="showPage('history')" class="nav-btn flex flex-col items-center py-2 px-3 rounded-lg text-dark-muted hover:text-white transition-colors" data-page="history">
+                    <span class="text-xl mb-1">📜</span>
+                    <span class="text-xs">History</span>
+                </button>
+                <button onclick="showPage('profile')" class="nav-btn flex flex-col items-center py-2 px-3 rounded-lg text-dark-muted hover:text-white transition-colors" data-page="profile">
+                    <span class="text-xl mb-1">👤</span>
+                    <span class="text-xs">Profile</span>
+                </button>
+            </div>
+        </nav>
+    </div>
+
+    <!-- Custom Alert Modal -->
+    <div id="customAlert" class="fixed inset-0 bg-black/70 flex items-center justify-center z-50 hidden">
+        <div class="bg-dark-card rounded-xl p-6 max-w-sm mx-4 animate-slide-up">
+            <h3 id="alertTitle" class="text-lg font-semibold mb-2">Notification</h3>
+            <p id="alertMessage" class="text-dark-muted mb-4">Message</p>
+            <button onclick="closeAlert()" class="w-full bg-indigo-600 text-white py-2 px-4 rounded-lg font-medium hover:bg-indigo-700 transition-colors">
+                OK
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const BOT_TOKEN = '8375261413:AAHLLnEY3FZ3eSI2M7k6ucYJyvPDxdH4-pc';
+        const BOT_USERNAME = '';
+        let tg = window.Telegram.WebApp;
+        let userData = null;
+        let botUsername = '';
+        let dailyResetInterval = null;
+        let currentHistoryTab = 'all';
+        
+        // Initialize Telegram Web App
+        tg.ready();
+        tg.expand();
+
+        // Custom alert function
+        function showAlert(message, title = 'Notification') {
+            document.getElementById('alertTitle').textContent = title;
+            document.getElementById('alertMessage').textContent = message;
+            document.getElementById('customAlert').classList.remove('hidden');
+            
+            // Auto-close after 3 seconds
+            setTimeout(() => {
+                closeAlert();
+            }, 3000);
+        }
+
+        function closeAlert() {
+            document.getElementById('customAlert').classList.add('hidden');
+        }
+
+        // Get bot username from Telegram Web App
+        async function getBotUsername() {
+            try {
+                if (BOT_USERNAME && BOT_USERNAME.trim() !== '') {
+                    botUsername = BOT_USERNAME.trim();
+                    localStorage.setItem('bot_username', botUsername);
+                    return botUsername;
+                }
+                
+                if (tg.initDataUnsafe && tg.initDataUnsafe.receiver) {
+                    botUsername = tg.initDataUnsafe.receiver.username || '';
+                    if (botUsername) {
+                        localStorage.setItem('bot_username', botUsername);
+                        return botUsername;
+                    }
+                }
+                
+                const currentUrl = window.location.href;
+                const urlMatch = currentUrl.match(/t\.me\/([^\/\?]+)/);
+                if (urlMatch && urlMatch[1]) {
+                    botUsername = urlMatch[1];
+                    if (botUsername) {
+                        localStorage.setItem('bot_username', botUsername);
+                        return botUsername;
+                    }
+                }
+                
+                if (!botUsername) {
+                    try {
+                        const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(`https://api.telegram.org/bot${BOT_TOKEN}/getMe`)}`;
+                        const response = await fetch(proxyUrl);
+                        const proxyData = await response.json();
+                        if (proxyData.contents) {
+                            const data = JSON.parse(proxyData.contents);
+                            if (data.ok && data.result && data.result.username) {
+                                botUsername = data.result.username;
+                                localStorage.setItem('bot_username', botUsername);
+                                return botUsername;
+                            }
+                        }
+                    } catch (proxyError) {
+                        console.log('Proxy method failed, trying direct API...');
+                        try {
+                            const response = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/getMe`);
+                            const data = await response.json();
+                            if (data.ok && data.result && data.result.username) {
+                                botUsername = data.result.username;
+                                localStorage.setItem('bot_username', botUsername);
+                                return botUsername;
+                            }
+                        } catch (directError) {
+                            console.log('Direct API call failed (CORS issue)');
+                        }
+                    }
+                }
+                
+                const savedBotUsername = localStorage.getItem('bot_username');
+                if (savedBotUsername) {
+                    botUsername = savedBotUsername;
+                    return botUsername;
+                }
+                
+                botUsername = 'YOUR_BOT_USERNAME';
+                return botUsername;
+            } catch (error) {
+                console.error('Error getting bot username:', error);
+                return localStorage.getItem('bot_username') || 'YOUR_BOT_USERNAME';
+            }
+        }
+
+        // Get user data from Telegram
+        if (tg.initDataUnsafe && tg.initDataUnsafe.user) {
+            userData = tg.initDataUnsafe.user;
+            initializeUser();
+        } else {
+            userData = {
+                id: 123456789,
+                first_name: 'Test',
+                last_name: 'User',
+                username: 'testuser'
+            };
+            initializeUser();
+        }
+
+        async function initializeUser() {
+            const referralCode = 'REF' + userData.id.toString();
+            document.getElementById('referralCode').textContent = referralCode;
+            
+            let startParam = tg.initDataUnsafe?.start_param || '';
+            
+            if (!startParam) {
+                const urlParams = new URLSearchParams(window.location.search);
+                startParam = urlParams.get('start') || '';
+            }
+            
+            if (!startParam && window.location.hash) {
+                const hashMatch = window.location.hash.match(/start=([^&]+)/);
+                if (hashMatch) {
+                    startParam = hashMatch[1];
+                }
+            }
+            
+            if (startParam && (startParam.startsWith('REF') || /^\d+$/.test(startParam))) {
+                console.log('Referral code detected:', startParam);
+                handleReferralCode(startParam);
+            }
+            
+            const userName = userData.first_name + (userData.last_name ? ' ' + userData.last_name : '');
+            document.getElementById('userInfo').textContent = `👤 ${userName}`;
+            document.getElementById('welcomeText').textContent = `Hello, ${userData.first_name}!`;
+            
+            // Set profile info
+            if (userData.photo_url) {
+                document.getElementById('profileAvatar').src = userData.photo_url;
+                document.getElementById('profilePageAvatar').src = userData.photo_url;
+            } else {
+                const avatarUrl = `https://ui-avatars.com/api/?name=${encodeURIComponent(userName)}&background=6366f1&color=fff&size=200`;
+                document.getElementById('profileAvatar').src = avatarUrl;
+                document.getElementById('profilePageAvatar').src = avatarUrl;
+            }
+            
+            document.getElementById('profileTelegramId').textContent = userData.id;
+            document.getElementById('profilePageTelegramId').textContent = userData.id;
+            document.getElementById('profileUsername').textContent = userData.username ? '@' + userData.username : 'Not set';
+            document.getElementById('profilePageUsername').textContent = userData.username ? '@' + userData.username : 'Not set';
+            document.getElementById('profileName').textContent = userName;
+            document.getElementById('profilePageName').textContent = userName;
+            
+            // Set join date
+            const joinDate = localStorage.getItem(`join_date_${userData.id}`) || new Date().toLocaleDateString();
+            document.getElementById('joinDate').textContent = joinDate;
+            if (!localStorage.getItem(`join_date_${userData.id}`)) {
+                localStorage.setItem(`join_date_${userData.id}`, joinDate);
+            }
+            
+            botUsername = await getBotUsername();
+            
+            if (botUsername && botUsername !== 'YOUR_BOT_USERNAME' && botUsername !== 'your_bot') {
+                const referralLink = `https://t.me/${botUsername}?start=${referralCode}`;
+                document.getElementById('referralLink').value = referralLink;
+                localStorage.setItem('bot_username', botUsername);
+            } else {
+                const savedBotUsername = localStorage.getItem('bot_username');
+                if (savedBotUsername && savedBotUsername !== 'YOUR_BOT_USERNAME' && savedBotUsername !== 'your_bot') {
+                    botUsername = savedBotUsername;
+                    const referralLink = `https://t.me/${botUsername}?start=${referralCode}`;
+                    document.getElementById('referralLink').value = referralLink;
+                } else {
+                    document.getElementById('referralLink').value = `https://t.me/YOUR_BOT?start=${referralCode}`;
+                    console.warn('Bot username not detected. Please set BOT_USERNAME constant in the code.');
+                }
+            }
+            
+            localStorage.setItem('current_user_id', userData.id.toString());
+            
+            // Initialize user data in Firebase if not exists
+            if (window.firebaseReady && window.loadUserDataFromFirebase) {
+                try {
+                    let attempts = 0;
+                    while (!window.firebaseReady && attempts < 50) {
+                        await new Promise(resolve => setTimeout(resolve, 100));
+                        attempts++;
+                    }
+                    const existingUser = await window.loadUserDataFromFirebase(userData.id);
+                    if (!existingUser) {
+                        await window.saveUserDataToFirebase(userData.id, {
+                            totalEarnings: 0,
+                            referrals: 0,
+                            referralEarnings: 0,
+                            history: [],
+                            completedTasks: 0,
+                            totalAds: 0,
+                            totalWithdrawn: 0,
+                            username: userData.username || '',
+                            firstName: userData.first_name || '',
+                            lastName: userData.last_name || '',
+                            name: (userData.first_name || '') + (userData.last_name ? ' ' + userData.last_name : ''),
+                            telegramId: userData.id
+                        });
+                        console.log('New user created in Firebase:', userData.id);
+                    } else {
+                        if (!existingUser.username || !existingUser.name) {
+                            await window.saveUserDataToFirebase(userData.id, {
+                                ...existingUser,
+                                username: existingUser.username || userData.username || '',
+                                firstName: existingUser.firstName || userData.first_name || '',
+                                lastName: existingUser.lastName || userData.last_name || '',
+                                name: existingUser.name || ((userData.first_name || '') + (userData.last_name ? ' ' + userData.last_name : '')),
+                                telegramId: userData.id
+                            });
+                        }
+                    }
+                } catch (error) {
+                    console.error('Failed to initialize user in Firebase:', error);
+                }
+            }
+            
+            loadUserData();
+            updateReferralStatsFromData();
+            updateDailyCheckInButton();
+            startDailyResetTimer();
+            
+            sendToBot('user_started', {
+                user_id: userData.id,
+                username: userData.username,
+                first_name: userData.first_name,
+                referral_code: referralCode,
+                referred_by: startParam || null
+            });
+        }
+        
+        async function updateReferralStatsFromData() {
+            let attempts = 0;
+            while (!window.firebaseReady && attempts < 50) {
+                await new Promise(resolve => setTimeout(resolve, 100));
+                attempts++;
+            }
+            
+            if (window.firebaseReady && window.loadUserDataFromFirebase) {
+                try {
+                    const data = await window.loadUserDataFromFirebase(userData.id);
+                    if (data) {
+                        if (data.referrals !== undefined) {
+                            document.getElementById('referralCount').textContent = data.referrals || 0;
+                            document.getElementById('totalReferrals').textContent = data.referrals || 0;
+                        }
+                        if (data.referralEarnings !== undefined) {
+                            document.getElementById('referralEarnings').textContent = data.referralEarnings || 0;
+                        }
+                        if (data.completedTasks !== undefined) {
+                            document.getElementById('completedTasks').textContent = data.completedTasks || 0;
+                        }
+                        if (data.totalAds !== undefined) {
+                            document.getElementById('totalAds').textContent = data.totalAds || 0;
+                        }
+                        if (data.totalWithdrawn !== undefined) {
+                            document.getElementById('historyTotalWithdrawn').textContent = data.totalWithdrawn || 0;
+                            document.getElementById('profileTotalWithdrawn').textContent = (data.totalWithdrawn || 0) + ' coins';
+                        }
+                        return;
+                    }
+                } catch (error) {
+                    console.error('Failed to load referral stats from Firebase:', error);
+                }
+            }
+            
+            const savedData = localStorage.getItem(`bot_data_${userData.id}`);
+            if (savedData) {
+                const data = JSON.parse(savedData);
+                if (data.referrals !== undefined) {
+                    document.getElementById('referralCount').textContent = data.referrals || 0;
+                    document.getElementById('totalReferrals').textContent = data.referrals || 0;
+                }
+                if (data.referralEarnings !== undefined) {
+                    document.getElementById('referralEarnings').textContent = data.referralEarnings || 0;
+                }
+                if (data.completedTasks !== undefined) {
+                    document.getElementById('completedTasks').textContent = data.completedTasks || 0;
+                }
+                if (data.totalAds !== undefined) {
+                    document.getElementById('totalAds').textContent = data.totalAds || 0;
+                }
+                if (data.totalWithdrawn !== undefined) {
+                    document.getElementById('historyTotalWithdrawn').textContent = data.totalWithdrawn || 0;
+                    document.getElementById('profileTotalWithdrawn').textContent = (data.totalWithdrawn || 0) + ' coins';
+                }
+            }
+        }
+
+        async function handleReferralCode(code) {
+            let referrerId = '';
+            if (code.startsWith('REF')) {
+                referrerId = code.substring(3);
+            } else {
+                referrerId = code;
+            }
+            
+            const currentUserId = userData.id.toString();
+            
+            console.log('🔍 Processing referral code:', code, 'Referrer ID:', referrerId, 'Current User ID:', currentUserId);
+            
+            // Prevent self-referral
+            if (referrerId === currentUserId) {
+                console.log('❌ Self-referral prevented');
+                return;
+            }
+            
+            // Check if user was already referred (check both localStorage and Firebase)
+            let alreadyReferred = false;
+            const existingReferralInfo = localStorage.getItem(`referral_info_${userData.id}`);
+            if (existingReferralInfo) {
+                const existing = JSON.parse(existingReferralInfo);
+                if (existing.referredBy === referrerId) {
+                    console.log('ℹ️ Referral already processed for this user');
+                    return;
+                } else {
+                    console.log('ℹ️ User already referred by someone else:', existing.referredBy);
+                    return;
+                }
+            }
+            
+            // Check Firebase for existing referral
+            if (window.firebaseReady && window.loadUserDataFromFirebase) {
+                try {
+                    const currentUserData = await window.loadUserDataFromFirebase(currentUserId);
+                    if (currentUserData && currentUserData.referredBy) {
+                        if (currentUserData.referredBy === referrerId) {
+                            console.log('ℹ️ Referral already processed in Firebase');
+                            return;
+                        } else {
+                            console.log('ℹ️ User already referred by someone else in Firebase');
+                            return;
+                        }
+                    }
+                } catch (error) {
+                    console.error('Error checking Firebase for referral:', error);
+                }
+            }
+            
+            // Save referral info for current user
+            const referralInfo = {
+                referredBy: referrerId,
+                referredAt: new Date().toISOString(),
+                referralCode: code
+            };
+            localStorage.setItem(`referral_info_${userData.id}`, JSON.stringify(referralInfo));
+            
+            // Load referrer data from Firebase first, then localStorage
+            let referrerData = null;
+            
+            // Try Firebase first
+            if (window.firebaseReady && window.loadUserDataFromFirebase) {
+                try {
+                    referrerData = await window.loadUserDataFromFirebase(referrerId);
+                    if (referrerData) {
+                        console.log('✅ Loaded referrer data from Firebase');
+                    }
+                } catch (error) {
+                    console.error('Error loading referrer from Firebase:', error);
+                }
+            }
+            
+            // Fallback to localStorage
+            if (!referrerData) {
+                const referrerDataKey = `bot_data_${referrerId}`;
+                const storedData = localStorage.getItem(referrerDataKey);
+                if (storedData) {
+                    referrerData = JSON.parse(storedData);
+                    console.log('✅ Loaded referrer data from localStorage');
+                }
+            }
+            
+            // Initialize referrer data if doesn't exist
+            if (!referrerData) {
+                referrerData = {
+                    referrals: 0,
+                    referralEarnings: 0,
+                    totalEarnings: 0,
+                    history: [],
+                    referralList: [],
+                    telegramId: referrerId
+                };
+                console.log('📝 Created new referrer data');
+            }
+            
+            // Ensure referralList exists
+            if (!referrerData.referralList) {
+                referrerData.referralList = [];
+            }
+            
+            // Check if this referral already exists
+            if (referrerData.referralList.includes(currentUserId)) {
+                console.log('ℹ️ User already in referrer list');
+                return;
+            }
+            
+            // Update referral count
+            const newReferralCount = (referrerData.referrals || 0) + 1;
+            const newReferralEarnings = (referrerData.referralEarnings || 0) + 200;
+            
+            referrerData.referrals = newReferralCount;
+            referrerData.referralEarnings = newReferralEarnings;
+            referrerData.referralList.push(currentUserId);
+            referrerData.totalEarnings = (referrerData.totalEarnings || 0) + 200;
+            
+            // Add to history
+            if (!referrerData.history) referrerData.history = [];
+            referrerData.history.unshift({
+                date: new Date().toLocaleString(),
+                amount: '+200 coins',
+                type: 'earning',
+                description: `Referral Bonus - User ${currentUserId.substring(0, 6)}...`
+            });
+            
+            // Save to Firebase first
+            if (window.firebaseReady && window.handleReferralToFirebase) {
+                try {
+                    await window.handleReferralToFirebase(referrerId, currentUserId);
+                    console.log(`✅ Referral count updated in Firebase for user ${referrerId}. New count: ${newReferralCount}`);
+                } catch (error) {
+                    console.error('❌ Failed to save referral to Firebase:', error);
+                    // Fallback to localStorage
+                    const referrerDataKey = `bot_data_${referrerId}`;
+                    localStorage.setItem(referrerDataKey, JSON.stringify(referrerData));
+                    console.log(`✅ Referral count saved to localStorage as fallback`);
+                }
+            } else {
+                // Save to localStorage if Firebase not available
+                const referrerDataKey = `bot_data_${referrerId}`;
+                localStorage.setItem(referrerDataKey, JSON.stringify(referrerData));
+                console.log(`✅ Referral count saved to localStorage`);
+            }
+            
+            // Also save current user's referredBy to Firebase
+            if (window.firebaseReady && window.saveUserDataToFirebase) {
+                try {
+                    const currentUserData = await window.loadUserDataFromFirebase(currentUserId) || {};
+                    currentUserData.referredBy = referrerId;
+                    currentUserData.referredAt = new Date().toISOString();
+                    await window.saveUserDataToFirebase(currentUserId, currentUserData);
+                    console.log('✅ Saved referral info to current user in Firebase');
+                } catch (error) {
+                    console.error('Error saving referral info to current user:', error);
+                }
+            }
+            
+            console.log(`🎉 Referral count updated successfully! Referrer: ${referrerId}, New count: ${newReferralCount}`);
+            
+            // Update UI if referrer is viewing
+            try {
+                const currentViewerId = localStorage.getItem('current_user_id');
+                if (currentViewerId === referrerId) {
+                    updateReferrerStatsUI(referrerId, newReferralCount, newReferralEarnings);
+                }
+            } catch (e) {
+                console.log('Could not update referrer UI:', e);
+            }
+            
+            // Give welcome bonus to new user
+            const welcomeBonusKey = `welcome_bonus_given_${userData.id}`;
+            if (!localStorage.getItem(welcomeBonusKey)) {
+                const currentEarnings = parseInt(document.getElementById('totalEarnings').textContent) || 0;
+                const welcomeBonus = 100;
+                const newEarnings = currentEarnings + welcomeBonus;
+                
+                document.getElementById('totalEarnings').textContent = newEarnings;
+                document.getElementById('profileTotalEarned').textContent = newEarnings + ' coins';
+                document.getElementById('historyTotalEarned').textContent = newEarnings;
+                
+                addHistoryItem(welcomeBonus, 'Welcome Bonus (Referred)', 'earning');
+                saveUserData();
+                
+                localStorage.setItem(welcomeBonusKey, 'true');
+                
+                showAlert(`Welcome! You received ${welcomeBonus} coins for using a referral link! 🎉`);
+            }
+        }
+        
+        function updateReferrerStatsUI(userId, newReferralCount, newReferralEarnings) {
+            const currentViewerId = localStorage.getItem('current_user_id');
+            if (currentViewerId !== userId) return;
+            
+            document.getElementById('referralCount').textContent = newReferralCount;
+            document.getElementById('totalReferrals').textContent = newReferralCount;
+            document.getElementById('referralEarnings').textContent = newReferralEarnings;
+            
+            loadUserData();
+        }
+
+        async function loadUserData() {
+            // Try Firebase first
+            let attempts = 0;
+            while (!window.firebaseReady && attempts < 50) {
+                await new Promise(resolve => setTimeout(resolve, 100));
+                attempts++;
+            }
+            
+            if (window.firebaseReady && window.loadUserDataFromFirebase) {
+                try {
+                    const data = await window.loadUserDataFromFirebase(userData.id);
+                    if (data) {
+                
+                document.getElementById('totalEarnings').textContent = data.totalEarnings || 0;
+                document.getElementById('profileTotalEarned').textContent = (data.totalEarnings || 0) + ' coins';
+                document.getElementById('historyTotalEarned').textContent = data.totalEarnings || 0;
+                
+                document.getElementById('referralCount').textContent = data.referrals || 0;
+                document.getElementById('totalReferrals').textContent = data.referrals || 0;
+                document.getElementById('referralEarnings').textContent = data.referralEarnings || 0;
+                
+                document.getElementById('completedTasks').textContent = data.completedTasks || 0;
+                document.getElementById('totalAds').textContent = data.totalAds || 0;
+                
+                if (data.totalWithdrawn !== undefined) {
+                    document.getElementById('historyTotalWithdrawn').textContent = data.totalWithdrawn || 0;
+                    document.getElementById('profileTotalWithdrawn').textContent = (data.totalWithdrawn || 0) + ' coins';
+                }
+                
+                if (data.history && data.history.length > 0) {
+                    displayHistory(currentHistoryTab || 'all');
+                }
+                        return;
+                    }
+                } catch (error) {
+                    console.error('Failed to load user data from Firebase:', error);
+                }
+            }
+            
+            // Fallback to localStorage
+            const savedData = localStorage.getItem(`bot_data_${userData.id}`);
+            if (savedData) {
+                const data = JSON.parse(savedData);
+                
+                document.getElementById('totalEarnings').textContent = data.totalEarnings || 0;
+                document.getElementById('profileTotalEarned').textContent = (data.totalEarnings || 0) + ' coins';
+                document.getElementById('historyTotalEarned').textContent = data.totalEarnings || 0;
+                
+                document.getElementById('referralCount').textContent = data.referrals || 0;
+                document.getElementById('totalReferrals').textContent = data.referrals || 0;
+                document.getElementById('referralEarnings').textContent = data.referralEarnings || 0;
+                
+                document.getElementById('completedTasks').textContent = data.completedTasks || 0;
+                document.getElementById('totalAds').textContent = data.totalAds || 0;
+                
+                if (data.totalWithdrawn !== undefined) {
+                    document.getElementById('historyTotalWithdrawn').textContent = data.totalWithdrawn || 0;
+                    document.getElementById('profileTotalWithdrawn').textContent = (data.totalWithdrawn || 0) + ' coins';
+                }
+                
+                if (data.history && data.history.length > 0) {
+                    displayHistory(currentHistoryTab || 'all');
+                }
+            }
+        }
+
+        async function saveUserData() {
+            const totalEarnings = parseInt(document.getElementById('totalEarnings').textContent) || 0;
+            const referralCount = parseInt(document.getElementById('referralCount').textContent) || 0;
+            const referralEarnings = parseInt(document.getElementById('referralEarnings').textContent) || 0;
+            const completedTasks = parseInt(document.getElementById('completedTasks').textContent) || 0;
+            const totalAds = parseInt(document.getElementById('totalAds').textContent) || 0;
+            const totalWithdrawnEl = document.getElementById('historyTotalWithdrawn');
+            const totalWithdrawn = totalWithdrawnEl ? parseInt(totalWithdrawnEl.textContent) || 0 : 0;
+            
+            // Get history from saved data to preserve all history items
+            const savedData = localStorage.getItem(`bot_data_${userData.id}`);
+            let history = [];
+            if (savedData) {
+                const data = JSON.parse(savedData);
+                history = data.history || [];
+            }
+            
+            // If no history in saved data, try to get from DOM
+            if (history.length === 0) {
+                const historyItems = document.querySelectorAll('.history-item');
+                historyItems.forEach(item => {
+                    const dateEl = item.querySelector('.date');
+                    const amountEl = item.querySelector('.amount');
+                    const descEl = item.querySelector('.description');
+                    if (dateEl || amountEl) {
+                        history.push({
+                            date: dateEl ? dateEl.textContent : new Date().toLocaleString(),
+                            amount: amountEl ? amountEl.textContent : '0 coins',
+                            type: item.dataset.type || 'earning',
+                            description: descEl ? descEl.textContent : ''
+                        });
+                    }
+                });
+            }
+            
+            const data = {
+                totalEarnings: totalEarnings,
+                referrals: referralCount,
+                referralEarnings: referralEarnings,
+                completedTasks: completedTasks,
+                totalAds: totalAds,
+                totalWithdrawn: totalWithdrawn,
+                history: history,
+                username: userData.username || '',
+                firstName: userData.first_name || '',
+                lastName: userData.last_name || '',
+                name: (userData.first_name || '') + (userData.last_name ? ' ' + userData.last_name : ''),
+                telegramId: userData.id
+            };
+            
+            // Save to Firebase first
+            if (window.firebaseReady && window.saveUserDataToFirebase) {
+                try {
+                    await window.saveUserDataToFirebase(userData.id, data);
+                } catch (error) {
+                    console.error('Failed to save to Firebase:', error);
+                    localStorage.setItem(`bot_data_${userData.id}`, JSON.stringify(data));
+                }
+            } else {
+                localStorage.setItem(`bot_data_${userData.id}`, JSON.stringify(data));
+            }
+        }
+
+        function showPage(page) {
+            // Hide all pages
+            document.querySelectorAll('.page').forEach(p => p.classList.add('hidden'));
+            
+            // Show selected page
+            const targetPage = document.getElementById(page + 'Page');
+            if (targetPage) {
+                targetPage.classList.remove('hidden');
+            } else {
+                console.error('Page not found:', page + 'Page');
+                return;
+            }
+            
+            // Update nav button
+            document.querySelectorAll('.nav-btn').forEach(btn => {
+                btn.classList.remove('text-white');
+                btn.classList.add('text-dark-muted');
+            });
+            
+            const activeBtn = document.querySelector(`.nav-btn[data-page="${page}"]`);
+            if (activeBtn) {
+                activeBtn.classList.remove('text-dark-muted');
+                activeBtn.classList.add('text-white');
+            }
+            
+            // Page-specific updates
+            if (page === 'referral') {
+                updateReferralLink();
+                updateReferralStatsFromData();
+                
+                if (!botUsername || botUsername === 'YOUR_BOT_USERNAME' || botUsername === 'your_bot') {
+                    getBotUsername().then(() => {
+                        updateReferralLink();
+                    });
+                }
+            }
+            
+            if (page === 'earn') {
+                loadTasks();
+                updateDailyCheckInButton();
+            }
+            
+            if (page === 'history') {
+                displayHistory(currentHistoryTab);
+            }
+            
+            if (page === 'wallet') {
+                loadWalletData();
+            }
+        }
+        
+        // Load tasks from Firebase
+        async function loadTasks() {
+            try {
+                const tasksContainer = document.getElementById('tasksContainer');
+                if (!tasksContainer) return;
+                
+                tasksContainer.innerHTML = '<div class="glass-effect rounded-xl p-4 neumorphic text-center"><p class="text-dark-muted">Loading tasks...</p></div>';
+                
+                let tasks = [];
+                
+                // Wait for Firebase
+                let attempts = 0;
+                while (!window.firebaseReady && attempts < 50) {
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    attempts++;
+                }
+                
+                // Load from Firebase
+                if (window.firebaseReady && window.firebaseDb) {
+                    try {
+                        const { ref, get } = await import('https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js');
+                        const tasksRef = ref(window.firebaseDb, 'tasks');
+                        const snapshot = await get(tasksRef);
+                        
+                        if (snapshot.exists()) {
+                            const data = snapshot.val();
+                            tasks = Object.keys(data)
+                                .map(key => ({ id: key, ...data[key] }))
+                                .filter(task => task.active !== false);
+                        }
+                    } catch (error) {
+                        console.error('Error loading tasks from Firebase:', error);
+                    }
+                }
+                
+                // Fallback to localStorage
+                if (tasks.length === 0) {
+                    const saved = localStorage.getItem('tasks');
+                    if (saved) {
+                        tasks = JSON.parse(saved).filter(task => task.active !== false);
+                    }
+                }
+                
+                // Ensure permanent tasks exist (watch_ad and daily_checkin)
+                const permanentTasks = [
+                    {
+                        id: 'watch_ad',
+                        title: 'Watch Ad',
+                        description: 'Watch a short video and earn rewards',
+                        reward: 10,
+                        type: 'repeatable',
+                        icon: '📱',
+                        active: true
+                    },
+                    {
+                        id: 'daily_checkin',
+                        title: 'Daily Check-in',
+                        description: 'Check in daily and earn rewards',
+                        reward: 50,
+                        type: 'daily',
+                        icon: '✅',
+                        active: true
+                    }
+                ];
+                
+                // Add permanent tasks if they don't exist
+                permanentTasks.forEach(permTask => {
+                    if (!tasks.find(t => t.id === permTask.id)) {
+                        tasks.push(permTask);
+                    }
+                });
+                
+                // Display tasks
+                displayTasks(tasks);
+            } catch (error) {
+                console.error('Error loading tasks:', error);
+                const tasksContainer = document.getElementById('tasksContainer');
+                if (tasksContainer) {
+                    tasksContainer.innerHTML = '<div class="glass-effect rounded-xl p-4 neumorphic text-center"><p class="text-red-400">Error loading tasks</p></div>';
+                }
+            }
+        }
+        
+        // Display tasks on Earn page
+        function displayTasks(tasks) {
+            const tasksContainer = document.getElementById('tasksContainer');
+            if (!tasksContainer) return;
+            
+            if (tasks.length === 0) {
+                tasksContainer.innerHTML = '<div class="glass-effect rounded-xl p-4 neumorphic text-center"><p class="text-dark-muted">No tasks available at the moment.</p></div>';
+                return;
+            }
+            
+            tasksContainer.innerHTML = tasks.map(task => {
+                let buttonDisabled = false;
+                let buttonText = 'Start';
+                let buttonClass = 'bg-indigo-600 hover:bg-indigo-700';
+                let onClickHandler = '';
+                
+                // Check task type and completion status
+                if (task.type === 'daily') {
+                    if (task.id === 'daily_checkin') {
+                        // Special handling for daily check-in
+                        const today = new Date();
+                        const todayStr = today.toISOString().split('T')[0];
+                        const lastCheckInKey = `daily_checkin_${userData.id}`;
+                        const lastCheckInDate = localStorage.getItem(lastCheckInKey);
+                        
+                        if (lastCheckInDate === todayStr) {
+                            buttonDisabled = true;
+                            buttonText = 'Already Checked In Today ✅';
+                            buttonClass = 'bg-gray-600 cursor-not-allowed opacity-50';
+                        } else {
+                            buttonText = 'Check In Now';
+                            buttonClass = 'bg-green-600 hover:bg-green-700';
+                            onClickHandler = `dailyCheckIn(${task.reward || 50})`;
+                        }
+                    } else {
+                        // Other daily tasks
+                        const taskKey = `task_${task.id}_${userData.id}`;
+                        const today = new Date();
+                        const todayStr = today.toISOString().split('T')[0];
+                        const lastCompleted = localStorage.getItem(taskKey);
+                        
+                        if (lastCompleted === todayStr) {
+                            buttonDisabled = true;
+                            buttonText = 'Completed Today ✅';
+                            buttonClass = 'bg-gray-600 cursor-not-allowed opacity-50';
+                        } else {
+                            buttonText = 'Start';
+                            onClickHandler = `completeTask('${task.id}', ${task.reward || 0}, '${task.type}')`;
+                        }
+                    }
+                } else if (task.type === 'one-time') {
+                    // One-time tasks
+                    const completedKey = `task_completed_${task.id}_${userData.id}`;
+                    const isCompleted = localStorage.getItem(completedKey) === 'true';
+                    
+                    if (isCompleted) {
+                        buttonDisabled = true;
+                        buttonText = 'Completed ✅';
+                        buttonClass = 'bg-gray-600 cursor-not-allowed opacity-50';
+                    } else {
+                        buttonText = 'Start';
+                        onClickHandler = `completeTask('${task.id}', ${task.reward || 0}, '${task.type}')`;
+                    }
+                } else {
+                    // Repeatable tasks
+                    if (task.id === 'watch_ad' || task.title?.toLowerCase().includes('watch ad')) {
+                        buttonText = 'Watch Now';
+                        buttonClass = 'bg-indigo-600 hover:bg-indigo-700';
+                        onClickHandler = `watchAd(${task.reward || 10})`;
+                    } else {
+                        buttonText = 'Start';
+                        onClickHandler = `completeTask('${task.id}', ${task.reward || 0}, '${task.type}')`;
+                    }
+                }
+                
+                return `
+                    <div class="glass-effect rounded-xl p-4 neumorphic">
+                        <div class="flex justify-between items-center mb-2">
+                            <h3 class="font-semibold">${task.icon || '📋'} ${task.title || 'Task'}</h3>
+                            <span class="text-green-400 font-bold">+${task.reward || 0} coins</span>
+                        </div>
+                        <p class="text-dark-muted text-sm mb-3">${task.description || 'Complete this task to earn rewards'}</p>
+                        <button onclick="${onClickHandler}" ${buttonDisabled ? 'disabled' : ''} class="w-full ${buttonClass} text-white py-2 px-4 rounded-lg font-medium transition-colors ${buttonDisabled ? 'cursor-not-allowed' : ''}">
+                            ${buttonText}
+                        </button>
+                    </div>
+                `;
+            }).join('');
+        }
+        
+        // Complete a task
+        async function completeTask(taskId, reward, taskType) {
+            if (!userData || !userData.id) {
+                showAlert('User data not loaded. Please refresh the page.');
+                return;
+            }
+            
+            // Check if already completed (for one-time tasks)
+            if (taskType === 'one-time') {
+                const completedKey = `task_completed_${taskId}_${userData.id}`;
+                if (localStorage.getItem(completedKey) === 'true') {
+                    showAlert('You have already completed this task!');
+                    return;
+                }
+            }
+            
+            // Check if already completed today (for daily tasks)
+            if (taskType === 'daily') {
+                const taskKey = `task_${taskId}_${userData.id}`;
+                const today = new Date();
+                const todayStr = today.toISOString().split('T')[0];
+                const lastCompleted = localStorage.getItem(taskKey);
+                
+                if (lastCompleted === todayStr) {
+                    showAlert('You have already completed this task today!');
+                    return;
+                }
+            }
+            
+            // Award reward
+            earnReward(reward, `Task Completed: ${taskId}`, 'earning');
+            
+            // Mark as completed
+            if (taskType === 'one-time') {
+                const completedKey = `task_completed_${taskId}_${userData.id}`;
+                localStorage.setItem(completedKey, 'true');
+            } else if (taskType === 'daily') {
+                const taskKey = `task_${taskId}_${userData.id}`;
+                const today = new Date();
+                const todayStr = today.toISOString().split('T')[0];
+                localStorage.setItem(taskKey, todayStr);
+            }
+            
+            // Reload tasks to update UI
+            await loadTasks();
+            showAlert(`Task completed! You earned ${reward} coins! 🎉`);
+        }
+
+        async function earnReward(amount, description, type = 'earning') {
+            const currentEarnings = parseInt(document.getElementById('totalEarnings').textContent) || 0;
+            const newEarnings = currentEarnings + amount;
+            
+            document.getElementById('totalEarnings').textContent = newEarnings;
+            document.getElementById('profileTotalEarned').textContent = newEarnings + ' coins';
+            document.getElementById('historyTotalEarned').textContent = newEarnings;
+            
+            addHistoryItem(amount, description, type);
+            
+            if (type === 'earning') {
+                const completedTasks = parseInt(document.getElementById('completedTasks').textContent) || 0;
+                document.getElementById('completedTasks').textContent = completedTasks + 1;
+            }
+            
+            // Save to Firebase first
+            if (window.firebaseReady && window.earnRewardToFirebase) {
+                try {
+                    await window.earnRewardToFirebase(userData.id, amount, description);
+                } catch (error) {
+                    console.error('Failed to save earn reward to Firebase:', error);
+                }
+            }
+            
+            await saveUserData();
+            
+            showAlert(`You earned ${amount} coins! 🎉`);
+            
+            sendToBot('earn_reward', {
+                user_id: userData.id,
+                amount: amount,
+                description: description,
+                total_earnings: newEarnings
+            });
+        }
+
+        async function dailyCheckIn(reward = 50) {
+            if (!userData || !userData.id) {
+                showAlert('User data not loaded. Please refresh the page.');
+                return;
+            }
+            
+            const today = new Date();
+            const todayStr = today.toISOString().split('T')[0];
+            
+            const lastCheckInKey = `daily_checkin_${userData.id}`;
+            const lastCheckInDate = localStorage.getItem(lastCheckInKey);
+            
+            if (lastCheckInDate === todayStr) {
+                showAlert('You have already checked in today! Come back tomorrow! ⏰');
+                await loadTasks(); // Reload to update button state
+                return;
+            }
+            
+            earnReward(reward, 'Daily Check-in', 'earning');
+            
+            localStorage.setItem(lastCheckInKey, todayStr);
+            
+            await loadTasks(); // Reload to update button state
+            
+            showAlert(`Daily check-in successful! You earned ${reward} coins! 🎉`);
+        }
+        
+        function updateDailyCheckInButton() {
+            if (!userData || !userData.id) {
+                return;
+            }
+            
+            const btn = document.getElementById('dailyCheckInBtn');
+            if (!btn) return;
+            
+            const today = new Date();
+            const todayStr = today.toISOString().split('T')[0];
+            
+            const lastCheckInKey = `daily_checkin_${userData.id}`;
+            const lastCheckInDate = localStorage.getItem(lastCheckInKey);
+            
+            if (lastCheckInDate === todayStr) {
+                btn.disabled = true;
+                btn.textContent = 'Already Checked In Today ✅';
+                btn.classList.add('opacity-50', 'cursor-not-allowed');
+            } else {
+                btn.disabled = false;
+                btn.textContent = 'Check In Now';
+                btn.classList.remove('opacity-50', 'cursor-not-allowed');
+            }
+        }
+
+        function startDailyResetTimer() {
+            // Clear any existing interval
+            if (dailyResetInterval) {
+                clearInterval(dailyResetInterval);
+            }
+            
+            // Update timer immediately
+            updateDailyResetTimer();
+            
+            // Update timer every second
+            dailyResetInterval = setInterval(updateDailyResetTimer, 1000);
+        }
+
+        function updateDailyResetTimer() {
+            const now = new Date();
+            const tomorrow = new Date(now);
+            tomorrow.setDate(tomorrow.getDate() + 1);
+            tomorrow.setHours(0, 0, 0, 0);
+            
+            const diff = tomorrow - now;
+            
+            const hours = Math.floor(diff / (1000 * 60 * 60));
+            const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
+            const seconds = Math.floor((diff % (1000 * 60)) / 1000);
+            
+            const formattedTime = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+            
+            document.getElementById('dailyResetTimer').textContent = formattedTime;
+        }
+
+        function watchAd(reward = 10) {
+            if (!userData || !userData.id) {
+                showAlert('User data not loaded. Please refresh the page.');
+                return;
+            }
+            
+            console.log('watchAd called with reward:', reward);
+            let adShown = false;
+            let rewardGiven = false;
+            
+            // Helper function to give reward (only once)
+            const giveReward = function() {
+                if (rewardGiven) {
+                    console.log('Reward already given');
+                    return;
+                }
+                rewardGiven = true;
+                console.log('Giving reward:', reward);
+                earnReward(reward, 'Watch Ad', 'earning');
+                const totalAds = parseInt(document.getElementById('totalAds')?.textContent || '0') || 0;
+                const totalAdsEl = document.getElementById('totalAds');
+                if (totalAdsEl) {
+                    totalAdsEl.textContent = totalAds + 1;
+                }
+                showAlert(`Thanks for watching! You earned ${reward} coins! 🎉`);
+                loadTasks(); // Reload tasks
+            };
+            
+            if (typeof AdsOvio !== 'undefined') {
+                if (typeof AdsOvio.showAd === 'function') {
+                    try {
+                        AdsOvio.showAd({
+                            onClose: function() {
+                                giveReward();
+                            },
+                            onError: function(error) {
+                                console.error('Ad error:', error);
+                                giveReward();
+                            },
+                            onReward: function() {
+                                giveReward();
+                            }
+                        });
+                        adShown = true;
+                    } catch (e) {
+                        console.error('AdsOvio.showAd error:', e);
+                    }
+                }
+                
+                if (!adShown && typeof AdsOvio.show === 'function') {
+                    try {
+                        AdsOvio.show();
+                        setTimeout(function() {
+                            giveReward();
+                        }, 2000);
+                        adShown = true;
+                    } catch (e) {
+                        console.error('AdsOvio.show error:', e);
+                    }
+                }
+            }
+            
+            if (!adShown && window.adsovio) {
+                if (typeof window.adsovio.show === 'function') {
+                    try {
+                        window.adsovio.show();
+                        setTimeout(function() {
+                            giveReward();
+                        }, 2000);
+                        adShown = true;
+                    } catch (e) {
+                        console.error('window.adsovio.show error:', e);
+                    }
+                }
+                
+                if (!adShown && typeof window.adsovio.showAd === 'function') {
+                    try {
+                        window.adsovio.showAd();
+                        setTimeout(function() {
+                            giveReward();
+                        }, 2000);
+                        adShown = true;
+                    } catch (e) {
+                        console.error('window.adsovio.showAd error:', e);
+                    }
+                }
+            }
+            
+            if (!adShown && typeof window.showAd === 'function') {
+                try {
+                    window.showAd();
+                    setTimeout(function() {
+                        earnReward(reward, 'Watch Ad', 'earning');
+                        const totalAds = parseInt(document.getElementById('totalAds').textContent) || 0;
+                        document.getElementById('totalAds').textContent = totalAds + 1;
+                        showAlert(`Thanks for watching! You earned ${reward} coins! 🎉`);
+                        loadTasks(); // Reload tasks
+                    }, 2000);
+                    adShown = true;
+                } catch (e) {
+                    console.error('window.showAd error:', e);
+                }
+            }
+            
+            if (!adShown && window.AdsOvioSDK) {
+                try {
+                    if (typeof window.AdsOvioSDK.showAd === 'function') {
+                        window.AdsOvioSDK.showAd();
+                        setTimeout(function() {
+                            giveReward();
+                        }, 2000);
+                        adShown = true;
+                    }
+                } catch (e) {
+                    console.error('AdsOvioSDK error:', e);
+                }
+            }
+            
+            // Method 5: Try Monetag ads (libtl.com)
+            if (!adShown) {
+                try {
+                    // Check for show_10132532 function (direct function from script)
+                    if (typeof window.show_10132532 === 'function') {
+                        console.log('Using window.show_10132532');
+                        window.show_10132532();
+                        
+                        // Listen for ad completion events
+                        const rewardCallback = function() {
+                            giveReward();
+                        };
+                        
+                        // Try to attach event listeners if available
+                        if (window.addEventListener) {
+                            window.addEventListener('monetag-ad-completed', rewardCallback);
+                            window.addEventListener('monetag-reward', rewardCallback);
+                        }
+                        
+                        // Fallback: reward after delay
+                        setTimeout(function() {
+                            if (!rewardGiven) {
+                                rewardCallback();
+                            }
+                            window.removeEventListener('monetag-ad-completed', rewardCallback);
+                            window.removeEventListener('monetag-reward', rewardCallback);
+                        }, 5000);
+                        
+                        adShown = true;
+                    } 
+                    // Check for libtl object
+                    else if (window.libtl && typeof window.libtl.show === 'function') {
+                        console.log('Using window.libtl.show');
+                        window.libtl.show('10132532');
+                        
+                        setTimeout(function() {
+                            giveReward();
+                        }, 5000);
+                        
+                        adShown = true;
+                    } 
+                    // Check for MonetagSDK
+                    else if (window.MonetagSDK) {
+                        console.log('Using window.MonetagSDK');
+                        if (typeof window.MonetagSDK.showAd === 'function') {
+                            window.MonetagSDK.showAd('10132532');
+                            
+                            setTimeout(function() {
+                                giveReward();
+                            }, 5000);
+                            
+                            adShown = true;
+                        }
+                    }
+                    // Check for libtl global methods
+                    else if (window.libtl && typeof window.libtl === 'object') {
+                        console.log('Checking libtl methods:', Object.keys(window.libtl));
+                        if (window.libtl.showAd) {
+                            window.libtl.showAd('10132532');
+                            setTimeout(function() {
+                                giveReward();
+                            }, 5000);
+                            adShown = true;
+                        }
+                    }
+                } catch (e) {
+                    console.error('Monetag error:', e);
+                }
+            }
+            
+            // Final fallback: If no ad method works, give reward after a delay
+            if (!rewardGiven) {
+                setTimeout(function() {
+                    if (!rewardGiven) {
+                        console.log('No ad shown, giving reward as fallback');
+                        giveReward();
+                    }
+                }, 3000);
+            }
+            
+            if (!adShown && !rewardGiven) {
+                try {
+                    let adContainer = document.getElementById('adsovio-container');
+                    if (!adContainer) {
+                        adContainer = document.createElement('div');
+                        adContainer.id = 'adsovio-container';
+                        adContainer.style.position = 'fixed';
+                        adContainer.style.top = '0';
+                        adContainer.style.left = '0';
+                        adContainer.style.width = '100%';
+                        adContainer.style.height = '100%';
+                        adContainer.style.zIndex = '9999';
+                        adContainer.style.backgroundColor = 'rgba(0,0,0,0.8)';
+                        document.body.appendChild(adContainer);
+                    }
+                    
+                    window.dispatchEvent(new Event('showAd'));
+                    window.dispatchEvent(new Event('adsovio:show'));
+                    
+                    showAlert('Loading ad...');
+                    
+                    setTimeout(function() {
+                        giveReward();
+                        if (adContainer && adContainer.parentNode) {
+                            adContainer.parentNode.removeChild(adContainer);
+                        }
+                    }, 3000);
+                    adShown = true;
+                } catch (e) {
+                    console.error('Manual ad trigger error:', e);
+                }
+            }
+            
+            if (!adShown) {
+                console.log('No ad method found, giving reward directly');
+                showAlert('Ad system loading... Giving reward anyway! 🎉');
+                earnReward(10, 'Watch Ad', 'earning');
+                const totalAds = parseInt(document.getElementById('totalAds').textContent) || 0;
+                document.getElementById('totalAds').textContent = totalAds + 1;
+            }
+        }
+
+        function playGame() {
+            // Simple game implementation
+            const randomNumber = Math.floor(Math.random() * 10) + 1;
+            const userGuess = prompt('Guess a number between 1 and 10:');
+            
+            if (userGuess && !isNaN(userGuess)) {
+                const guess = parseInt(userGuess);
+                if (guess === randomNumber) {
+                    earnReward(50, 'Game Won - Perfect Guess!', 'earning');
+                    showAlert(`Congratulations! You guessed the number ${randomNumber} correctly and earned 50 coins! 🎉`);
+                } else {
+                    earnReward(10, 'Game Played - Try Again', 'earning');
+                    showAlert(`The number was ${randomNumber}. You earned 10 coins for playing! Try again tomorrow for a bonus! 🎮`);
+                }
+            } else {
+                showAlert('Please enter a valid number.');
+            }
+        }
+
+        function addHistoryItem(amount, description, type = 'earning') {
+            const date = new Date().toLocaleString();
+            
+            // Get existing history
+            const savedData = localStorage.getItem(`bot_data_${userData.id}`);
+            let history = [];
+            
+            if (savedData) {
+                const data = JSON.parse(savedData);
+                history = data.history || [];
+            }
+            
+            // Add new item
+            history.unshift({
+                date: date,
+                amount: type === 'earning' ? `+${amount} coins` : `-${amount} coins`,
+                type: type,
+                description: description
+            });
+            
+            // Update display
+            displayHistory(currentHistoryTab);
+            
+            // Save to localStorage
+            const data = JSON.parse(savedData || '{}');
+            data.history = history;
+            localStorage.setItem(`bot_data_${userData.id}`, JSON.stringify(data));
+        }
+
+        async function displayHistory(tab = 'all') {
+            currentHistoryTab = tab;
+            
+            // Update tab UI
+            document.querySelectorAll('.history-tab').forEach(t => {
+                t.classList.remove('tab-active');
+                if (t.dataset.tab === tab) {
+                    t.classList.add('tab-active');
+                }
+            });
+            
+            // Get history - try Firebase first
+            let history = [];
+            
+            if (window.firebaseReady && window.loadUserDataFromFirebase && userData) {
+                try {
+                    const data = await window.loadUserDataFromFirebase(userData.id);
+                    if (data && data.history) {
+                        history = data.history;
+                    }
+                } catch (error) {
+                    console.error('Error loading history from Firebase:', error);
+                }
+            }
+            
+            // Fallback to localStorage
+            if (history.length === 0) {
+                const savedData = localStorage.getItem(`bot_data_${userData.id}`);
+                if (savedData) {
+                    const data = JSON.parse(savedData);
+                    history = data.history || [];
+                }
+            }
+            
+            // Sort by date (newest first)
+            history.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+            
+            // Filter by tab
+            let filteredHistory = history;
+            if (tab === 'earnings') {
+                filteredHistory = history.filter(item => item.type === 'earning');
+            } else if (tab === 'withdrawals') {
+                filteredHistory = history.filter(item => item.type === 'withdrawal');
+            }
+            
+            // Display
+            const historyList = document.getElementById('historyList');
+            
+            if (filteredHistory.length === 0) {
+                historyList.innerHTML = `
+                    <div class="glass-effect rounded-xl p-4 neumorphic text-center">
+                        <p class="text-dark-muted">No ${tab === 'all' ? 'transactions' : tab} yet.</p>
+                    </div>
+                `;
+                return;
+            }
+            
+            historyList.innerHTML = '';
+            
+            filteredHistory.forEach(item => {
+                const isEarning = item.type === 'earning';
+                const amountColor = isEarning ? 'text-green-400' : 'text-red-400';
+                let borderColor = isEarning ? 'border-green-400' : 'border-red-400';
+                let statusBadge = '';
+                
+                // Add status badge for withdrawals
+                if (!isEarning && item.type === 'withdrawal') {
+                    const status = item.status || 'pending';
+                    if (status === 'approved') {
+                        statusBadge = '<span class="ml-2 px-2 py-1 text-xs rounded bg-green-500/20 text-green-400 border border-green-500/30">✓ Approved</span>';
+                        borderColor = 'border-green-400';
+                    } else if (status === 'rejected') {
+                        statusBadge = '<span class="ml-2 px-2 py-1 text-xs rounded bg-red-500/20 text-red-400 border border-red-500/30">✗ Rejected</span>';
+                        borderColor = 'border-red-400';
+                    } else {
+                        statusBadge = '<span class="ml-2 px-2 py-1 text-xs rounded bg-yellow-500/20 text-yellow-400 border border-yellow-500/30">⏳ Pending</span>';
+                        borderColor = 'border-yellow-400';
+                    }
+                }
+                
+                let description = item.description || 'Transaction';
+                // Update description for withdrawals to remove old status text
+                if (!isEarning && item.type === 'withdrawal') {
+                    description = description.replace(/\s*-\s*(Pending|Approved|Rejected)$/i, '');
+                }
+                
+                const historyItem = document.createElement('div');
+                historyItem.className = `glass-effect rounded-xl p-4 neumorphic border-l-4 ${borderColor}`;
+                historyItem.dataset.type = item.type;
+                historyItem.innerHTML = `
+                    <div class="flex justify-between items-start">
+                        <div class="flex-1">
+                            <div class="flex items-center flex-wrap gap-1 mb-1">
+                                <div class="text-white font-medium">${description}</div>
+                                ${statusBadge}
+                            </div>
+                            <div class="text-sm text-dark-muted">${item.date || 'N/A'}</div>
+                            ${item.rejectionReason ? `<div class="text-xs text-red-400 mt-1">Reason: ${item.rejectionReason}</div>` : ''}
+                        </div>
+                        <div class="${amountColor} font-semibold ml-2">
+                            ${item.amount || '0 coins'}
+                        </div>
+                    </div>
+                `;
+                historyList.appendChild(historyItem);
+            });
+        }
+
+        function showHistoryTab(tab) {
+            displayHistory(tab);
+        }
+
+        function copyReferralCode() {
+            const code = document.getElementById('referralCode').textContent;
+            if (navigator.clipboard) {
+                navigator.clipboard.writeText(code);
+                showAlert('Referral code copied! 📋');
+            } else {
+                showAlert('Code: ' + code);
+            }
+        }
+
+        function copyReferralLink() {
+            const link = document.getElementById('referralLink').value;
+            if (navigator.clipboard) {
+                navigator.clipboard.writeText(link);
+                showAlert('Referral link copied! 📋');
+            } else {
+                showAlert('Link: ' + link);
+            }
+        }
+
+        function shareReferralLink() {
+            let link = document.getElementById('referralLink').value;
+            let code = document.getElementById('referralCode').textContent;
+            
+            if (!code || code === 'LOADING...' || code.trim() === '') {
+                if (userData && userData.id) {
+                    code = 'REF' + userData.id.toString();
+                } else {
+                    showAlert('Please wait, loading your referral code...');
+                    return;
+                }
+            }
+            
+            if (!link || link.includes('YOUR_BOT') || link.trim() === '') {
+                if (botUsername && botUsername !== 'YOUR_BOT_USERNAME' && botUsername !== 'your_bot') {
+                    link = `https://t.me/${botUsername}?start=${code}`;
+                } else {
+                    showAlert('Bot username not set. Please set BOT_USERNAME in the code.');
+                    return;
+                }
+            }
+            
+            const shareText = `Join me on this amazing bot and earn rewards! 🎁\n\nUse my referral code: ${code}\n\nLink: ${link}`;
+            
+            const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(link)}&text=${encodeURIComponent(shareText)}`;
+            
+            window.open(shareUrl, '_blank');
+            
+            showAlert('Opening Telegram share dialog... 📤');
+        }
+
+        function updateReferralLink() {
+            let code = document.getElementById('referralCode').textContent;
+            
+            if (!code || code === 'LOADING...' || code.trim() === '') {
+                if (userData && userData.id) {
+                    code = 'REF' + userData.id.toString();
+                    document.getElementById('referralCode').textContent = code;
+                } else {
+                    return;
+                }
+            }
+            
+            if (botUsername && botUsername !== 'YOUR_BOT_USERNAME' && botUsername !== 'your_bot') {
+                const referralLink = `https://t.me/${botUsername}?start=${code}`;
+                document.getElementById('referralLink').value = referralLink;
+            }
+        }
+
+        function showWallet() {
+            showPage('wallet');
+            loadWalletData();
+        }
+        
+        // Load wallet data and payment methods
+        async function loadWalletData() {
+            // Load balance
+            const totalEarnings = parseInt(document.getElementById('totalEarnings').textContent) || 0;
+            document.getElementById('walletBalance').textContent = totalEarnings;
+            
+            // Load payment methods from Firebase
+            await loadPaymentMethodsForWithdrawal();
+            
+            // Load withdrawal history
+            loadWithdrawalHistory();
+        }
+        
+        // Load payment methods for withdrawal form
+        async function loadPaymentMethodsForWithdrawal() {
+            try {
+                let paymentMethods = [];
+                
+                // Try to load from Firebase
+                if (window.firebaseReady && window.firebaseDb) {
+                    try {
+                        const { ref, get } = await import('https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js');
+                        const paymentMethodsRef = ref(window.firebaseDb, 'paymentMethods');
+                        const snapshot = await get(paymentMethodsRef);
+                        
+                        if (snapshot.exists()) {
+                            const data = snapshot.val();
+                            paymentMethods = Object.keys(data)
+                                .map(key => ({ id: key, ...data[key] }))
+                                .filter(method => method.active !== false);
+                        }
+                    } catch (error) {
+                        console.error('Error loading payment methods from Firebase:', error);
+                    }
+                }
+                
+                // Fallback to localStorage
+                if (paymentMethods.length === 0) {
+                    const saved = localStorage.getItem('paymentMethods');
+                    if (saved) {
+                        paymentMethods = JSON.parse(saved).filter(method => method.active !== false);
+                    } else {
+                        // Default payment methods
+                        paymentMethods = [
+                            { id: '1', name: 'bKash', icon: '💳', minAmount: 100, description: 'Mobile banking payment', active: true },
+                            { id: '2', name: 'Nagad', icon: '💵', minAmount: 100, description: 'Mobile banking payment', active: true },
+                            { id: '3', name: 'Rocket', icon: '🚀', minAmount: 100, description: 'Mobile banking payment', active: true },
+                            { id: '4', name: 'Bank Account', icon: '🏦', minAmount: 500, description: 'Bank transfer', active: true }
+                        ];
+                    }
+                }
+                
+                // Populate dropdown
+                const select = document.getElementById('withdrawalPaymentMethod');
+                if (select) {
+                    select.innerHTML = '<option value="">Select Payment Method</option>' +
+                        paymentMethods.map(method => 
+                            `<option value="${method.id}" data-min="${method.minAmount || 100}" data-name="${method.name}">
+                                ${method.icon || '💳'} ${method.name}
+                            </option>`
+                        ).join('');
+                    
+                    // Update min amount when payment method changes
+                    select.addEventListener('change', function() {
+                        const selectedOption = this.options[this.selectedIndex];
+                        if (selectedOption.value) {
+                            const minAmount = selectedOption.dataset.min || 100;
+                            document.getElementById('minWithdrawalAmount').textContent = minAmount;
+                            document.getElementById('withdrawalAmount').min = minAmount;
+                        }
+                    });
+                }
+            } catch (error) {
+                console.error('Error loading payment methods:', error);
+            }
+        }
+        
+        // Process withdrawal
+        async function processWithdrawal() {
+            if (!userData || !userData.id) {
+                showAlert('User data not loaded. Please refresh the page.');
+                return;
+            }
+            
+            const paymentMethodSelect = document.getElementById('withdrawalPaymentMethod');
+            const paymentNumber = document.getElementById('withdrawalPaymentNumber').value.trim();
+            const amountInput = document.getElementById('withdrawalAmount');
+            const amount = parseInt(amountInput.value);
+            
+            // Validation - Payment Method
+            if (!paymentMethodSelect.value) {
+                showAlert('Please select a payment method!');
+                return;
+            }
+            
+            // Validation - Payment Number
+            if (!paymentNumber) {
+                showAlert('Please enter your payment number or account details!');
+                return;
+            }
+            
+            // Validation - Amount
+            if (!amount || isNaN(amount) || amount < 1) {
+                showAlert('Please enter a valid amount!');
+                return;
+            }
+            
+            // Get minimum amount for selected payment method
+            const selectedOption = paymentMethodSelect.options[paymentMethodSelect.selectedIndex];
+            const minAmount = parseInt(selectedOption.dataset.min) || 100;
+            const methodName = selectedOption.dataset.name || 'Selected Method';
+            
+            if (amount < minAmount) {
+                showAlert(`Minimum withdrawal amount is ${minAmount} coins for ${methodName}!`);
+                return;
+            }
+            
+            // Get current balance
+            const currentBalance = parseInt(document.getElementById('totalEarnings').textContent) || 0;
+            
+            if (amount > currentBalance) {
+                showAlert(`Insufficient balance! You have ${currentBalance} coins.`);
+                return;
+            }
+            
+            // Confirm withdrawal
+            const confirmMessage = `Are you sure you want to withdraw ${amount} coins?\n\nPayment Method: ${methodName}\nPayment Number: ${paymentNumber}\n\nNote: Withdrawal requests are processed within 24-48 hours.`;
+            if (!confirm(confirmMessage)) {
+                return;
+            }
+            
+            try {
+                // Deduct from balance
+                const newBalance = currentBalance - amount;
+                document.getElementById('totalEarnings').textContent = newBalance;
+                document.getElementById('walletBalance').textContent = newBalance;
+                document.getElementById('profileTotalEarned').textContent = newBalance + ' coins';
+                document.getElementById('historyTotalEarned').textContent = newBalance;
+                
+                // Update total withdrawn
+                const currentWithdrawn = parseInt(document.getElementById('historyTotalWithdrawn').textContent) || 0;
+                const newWithdrawn = currentWithdrawn + amount;
+                document.getElementById('historyTotalWithdrawn').textContent = newWithdrawn;
+                document.getElementById('profileTotalWithdrawn').textContent = newWithdrawn + ' coins';
+                
+                // Add to history
+                const withdrawalHistory = {
+                    date: new Date().toLocaleString(),
+                    amount: `-${amount} coins`,
+                    type: 'withdrawal',
+                    description: `Withdrawal Request - ${amount} coins via ${methodName} (${paymentNumber}) - Pending`,
+                    paymentMethod: methodName,
+                    paymentNumber: paymentNumber,
+                    status: 'pending'
+                };
+                
+                addHistoryItem(amount, `Withdrawal Request - ${amount} coins via ${methodName} (${paymentNumber}) - Pending`, 'withdrawal');
+                
+                // Save to Firebase/localStorage
+                await saveUserData();
+                
+                // Clear form
+                paymentMethodSelect.value = '';
+                document.getElementById('withdrawalPaymentNumber').value = '';
+                amountInput.value = '';
+                
+                // Reload withdrawal history
+                loadWithdrawalHistory();
+                
+                // Show success message
+                showAlert(`Withdrawal request submitted successfully! 🎉\n\nAmount: ${amount} coins\nPayment Method: ${methodName}\nPayment Number: ${paymentNumber}\n\nYour request will be processed within 24-48 hours.`);
+                
+                // Send notification to bot
+                sendToBot('withdrawal_request', {
+                    user_id: userData.id,
+                    amount: amount,
+                    payment_method: methodName,
+                    payment_number: paymentNumber,
+                    timestamp: new Date().toISOString(),
+                    status: 'pending'
+                });
+            } catch (error) {
+                console.error('Error processing withdrawal:', error);
+                showAlert('Error processing withdrawal. Please try again.');
+            }
+        }
+        
+        // Load withdrawal history
+        async function loadWithdrawalHistory() {
+            try {
+                let history = [];
+                
+                // Try Firebase first
+                if (window.firebaseReady && window.loadUserDataFromFirebase && userData) {
+                    try {
+                        const data = await window.loadUserDataFromFirebase(userData.id);
+                        if (data && data.history) {
+                            history = data.history.filter(item => item.type === 'withdrawal');
+                        }
+                    } catch (error) {
+                        console.error('Error loading withdrawal history from Firebase:', error);
+                    }
+                }
+                
+                // Fallback to localStorage
+                if (history.length === 0) {
+                    const savedData = localStorage.getItem(`bot_data_${userData.id}`);
+                    if (savedData) {
+                        const data = JSON.parse(savedData);
+                        history = (data.history || []).filter(item => item.type === 'withdrawal');
+                    }
+                }
+                
+                const historyContainer = document.getElementById('walletWithdrawalHistory');
+                if (!historyContainer) return;
+                
+                if (history.length === 0) {
+                    historyContainer.innerHTML = '<p class="text-dark-muted text-center text-sm">No withdrawal history yet.</p>';
+                    return;
+                }
+                
+                // Sort by date (newest first)
+                history.sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+                
+                historyContainer.innerHTML = history.slice(0, 10).map(item => {
+                    const status = item.status || 'pending';
+                    let statusBadge = '';
+                    let borderColor = 'border-yellow-400';
+                    
+                    if (status === 'approved') {
+                        statusBadge = '<span class="px-2 py-1 text-xs rounded bg-green-500/20 text-green-400 border border-green-500/30">✓ Approved</span>';
+                        borderColor = 'border-green-400';
+                    } else if (status === 'rejected') {
+                        statusBadge = '<span class="px-2 py-1 text-xs rounded bg-red-500/20 text-red-400 border border-red-500/30">✗ Rejected</span>';
+                        borderColor = 'border-red-400';
+                    } else {
+                        statusBadge = '<span class="px-2 py-1 text-xs rounded bg-yellow-500/20 text-yellow-400 border border-yellow-500/30">⏳ Pending</span>';
+                        borderColor = 'border-yellow-400';
+                    }
+                    
+                    // Extract payment info from description
+                    let description = item.description || 'Withdrawal';
+                    if (item.paymentMethod && item.paymentNumber) {
+                        description = `${item.paymentMethod} - ${item.paymentNumber}`;
+                    }
+                    
+                    return `
+                        <div class="glass-effect rounded-lg p-4 mb-3 border-l-4 ${borderColor}">
+                            <div class="flex justify-between items-start mb-2">
+                                <div class="flex-1">
+                                    <div class="flex items-center gap-2 mb-1">
+                                        <p class="font-medium text-white">${description}</p>
+                                        ${statusBadge}
+                                    </div>
+                                    <p class="text-xs text-dark-muted mt-1">${item.date || 'N/A'}</p>
+                                    ${item.rejectionReason ? `<p class="text-xs text-red-400 mt-1">Reason: ${item.rejectionReason}</p>` : ''}
+                                </div>
+                                <span class="text-red-400 font-semibold">${item.amount || '-0 coins'}</span>
+                            </div>
+                        </div>
+                    `;
+                }).join('');
+            } catch (error) {
+                console.error('Error loading withdrawal history:', error);
+            }
+        }
+
+        function showTutorial() {
+            showAlert('Tutorial feature coming soon! 📚');
+        }
+
+        function showSupport() {
+            showAlert('Support feature coming soon! 💬');
+        }
+
+        function openTelegram() {
+            showAlert('Telegram channel feature coming soon! ✈️');
+        }
+
+        function resetData() {
+            if (confirm('Are you sure you want to reset all your data? This cannot be undone.')) {
+                localStorage.removeItem(`bot_data_${userData.id}`);
+                localStorage.removeItem(`referral_info_${userData.id}`);
+                localStorage.removeItem(`daily_checkin_${userData.id}`);
+                localStorage.removeItem(`welcome_bonus_given_${userData.id}`);
+                location.reload();
+            }
+        }
+
+        function sendToBot(action, data) {
+            console.log('Bot action:', action, data);
+        }
+
+        // Initialize on load
+        // Global error handler to suppress browser extension errors
+        window.addEventListener('error', function(event) {
+            // Suppress extension-related errors (content.js, extension context invalidated)
+            if (event.message && (
+                event.message.includes('Extension context invalidated') ||
+                event.message.includes('content.js') ||
+                event.filename && event.filename.includes('extension://') ||
+                event.filename && event.filename.includes('chrome-extension://') ||
+                event.filename && event.filename.includes('moz-extension://')
+            )) {
+                event.preventDefault();
+                event.stopPropagation();
+                return false;
+            }
+        }, true);
+        
+        // Suppress unhandled promise rejections from extensions
+        window.addEventListener('unhandledrejection', function(event) {
+            if (event.reason && (
+                event.reason.message && event.reason.message.includes('Extension context invalidated') ||
+                event.reason.toString().includes('content.js')
+            )) {
+                event.preventDefault();
+                return false;
+            }
+        });
+        
+        document.addEventListener('DOMContentLoaded', function() {
+            // Set initial page
+            showPage('home');
+            
+            // Refresh stats when page becomes visible
+            document.addEventListener('visibilitychange', function() {
+                if (!document.hidden && userData) {
+                    updateReferralStatsFromData();
+                    loadUserData();
+                }
+            });
+            
+            // Auto-refresh referral stats every 5 seconds when on referral page
+            setInterval(function() {
+                const referralPage = document.getElementById('referralPage');
+                if (referralPage && !referralPage.classList.contains('hidden')) {
+                    updateReferralStatsFromData();
+                }
+            }, 5000);
+        });
+    </script>
+</body>
+</html>
